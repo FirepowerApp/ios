@@ -45,17 +45,27 @@ jobs:
       - name: ${{ matrix.action == 'test' && 'Build and test' || 'Build' }}
         run: |
           xcodebuild ${{ matrix.action }} -project Firepower.xcodeproj -scheme Firepower \
-            -destination "id=$UDID" -derivedDataPath build -quiet \
+            -destination "id=$UDID" -derivedDataPath build -resultBundlePath app.xcresult -quiet \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS='DEBUG TRICODE_ONLY_BUILD'
 
       - name: Test the shared package
         if: matrix.action == 'test'
         working-directory: FirepowerShared
-        run: xcodebuild test -scheme FirepowerShared -destination "id=$UDID" -quiet
+        run: xcodebuild test -scheme FirepowerShared -destination "id=$UDID" -resultBundlePath ../shared.xcresult -quiet
+
+      - name: Test counts
+        if: matrix.action == 'test'
+        run: |
+          for r in app.xcresult shared.xcresult; do
+            xcrun xcresulttool get test-results summary --path "$r" |
+              jq -e '{result, totalTestCount, passedTests, failedTests} | if .totalTestCount > 0 then . else false end'
+          done
 
       - name: Screenshot the home screen
         run: |
           xcrun simctl bootstatus "$UDID" -b
+          # Drop the cache left by the test run, so before and after load the same data.
+          xcrun simctl uninstall "$UDID" com.blakenelson.Firepower || true
           xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Firepower.app
           SIMCTL_CHILD_TZ=America/Chicago xcrun simctl launch "$UDID" com.blakenelson.Firepower
           sleep 30

@@ -2,8 +2,6 @@ name: TestFlight
 
 # Uploads to TestFlight only. Nothing here submits for App Review.
 on:
-  push:
-    branches: [feat/testflight-pipeline]
   workflow_dispatch:
     inputs:
       ref:
@@ -23,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - id: v
         run: |
@@ -68,11 +66,6 @@ jobs:
             INFOPLIST_KEY_ITSAppUsesNonExemptEncryption=NO \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS="$CONDITIONS" \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES
-          app=$(ls -d "$RUNNER_TEMP"/app.xcarchive/Products/Applications/*.app)
-          for k in CFBundleIdentifier CFBundleDisplayName CFBundleVersion ITSAppUsesNonExemptEncryption CFBundleURLTypes:0:CFBundleURLSchemes:0; do
-            echo "$k = $(/usr/libexec/PlistBuddy -c "Print :$k" "$app/Info.plist")"; done
-          echo "ext = $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app"/PlugIns/*.appex/Info.plist)"
-          codesign -d --entitlements - --xml "$app" | plutil -p -
           tar -czf archive.tgz -C "$RUNNER_TEMP" app.xcarchive
 
       - uses: actions/upload-artifact@v7
@@ -83,7 +76,6 @@ jobs:
 
   upload-dev:
     needs: build
-    if: github.event_name == 'workflow_dispatch'
     name: upload Firepower Dev
     runs-on: macos-26
     environment: testflight
@@ -120,24 +112,3 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: .github/scripts/upload.sh "$RUNNER_TEMP/dl/archive.tgz" com.blakenelson.Firepower false
-
-  selftest:
-    needs: build
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: archive-dev
-          path: ${{ runner.temp }}/dl
-      - name: wrong bundle id is refused
-        run: |
-          out=$(.github/scripts/upload.sh "$RUNNER_TEMP/dl/archive.tgz" com.blakenelson.Firepower false 2>&1) && exit 1
-          echo "$out"; echo "$out" | grep -q 'expected com.blakenelson.Firepower'
-      - name: right bundle id reaches export (fake key must fail)
-        env:
-          ASC_KEY_ID: AAAAAAAAAA
-          ASC_ISSUER_ID: 00000000-0000-0000-0000-000000000000
-        run: |
-          openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out fake.p8
-          ASC_KEY_P8=$(cat fake.p8) .github/scripts/upload.sh "$RUNNER_TEMP/dl/archive.tgz" com.blakenelson.Firepower.dev true 2>&1 | tail -30 || true
