@@ -208,7 +208,7 @@ struct TodayView: View {
     // Pre-game notification taps deliver a URL scheme:
     //   firepower://start?gameID=X&homeTeam=Y&awayTeam=Z&startTimeUTC=ISO8601
     private func handleDeepLink(_ url: URL) {
-        guard url.scheme == "firepower", url.host == "start" else { return }
+        guard url.scheme == BuildEnvironment.urlScheme, url.host == "start" else { return }
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let items = components?.queryItems ?? []
         var params: [String: String] = [:]

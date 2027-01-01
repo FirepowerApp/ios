@@ -56,7 +56,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
            let homeTeam = info["homeTeam"] as? String,
            let awayTeam = info["awayTeam"] as? String {
             var components = URLComponents()
-            components.scheme = "firepower"
+            components.scheme = BuildEnvironment.urlScheme
             components.host = "start"
             var queryItems = [
                 URLQueryItem(name: "gameID",   value: gameID),

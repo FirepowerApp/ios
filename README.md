@@ -88,6 +88,35 @@ alongside the existing `UIImage(named:)` presence check and the DEBUG-only `Debu
 preview toggle. The normal **Firepower** scheme and `Release` configuration are unaffected —
 real logos ship by default.
 
+## CI and TestFlight
+
+**Pull requests** (`CI` workflow): builds, runs the unit and shared-package tests, and posts
+before/after home-screen screenshots to Discord.
+
+**Shipping** (`TestFlight` workflow), from any agent or machine with `gh`:
+
+```bash
+gh workflow run testflight.yml -f ref=<branch-or-sha>
+```
+
+1. Approve **upload Firepower Dev** in the GitHub app. Try the build from TestFlight.
+2. If it is good, approve **upload Firepower beta**. Same commit, real bundle ID.
+3. Submit for App Review by hand in App Store Connect. No workflow does this.
+
+Firepower Dev is a separate app (`com.blakenelson.Firepower.dev`) with the debug Live Activity
+controls. It does not receive live score pushes: broadcast channels belong to a single bundle ID.
+
+### One-time setup
+
+1. App Store Connect → Users and Access → Integrations → App Store Connect API: create a team
+   key with the **Admin** role (cloud signing needs it) and download the `.p8`.
+2. Apple Developer → Identifiers: register `com.blakenelson.Firepower.dev` with Push Notifications.
+   Then App Store Connect → Apps → **+**: create an app for it and add yourself as an internal tester.
+3. Repo → Settings → Environments → `testflight` → add secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`,
+   `ASC_KEY_P8` (the whole `.p8` file).
+4. Discord channel → Edit → Integrations → Webhooks: create one, then add it as the repository
+   secret `DISCORD_WEBHOOK_URL`.
+
 ## Backend
 
 The push backend is a Go service in a **separate repository** (`FirepowerApp/backend`). It watches NHL games and pushes Live Activity updates to the APNs broadcast channels. iOS and backend changes are separate PRs in separate repos. See [CLAUDE.md](CLAUDE.md) for the wire-format coordination and deployment order.

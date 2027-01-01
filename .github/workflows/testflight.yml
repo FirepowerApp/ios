@@ -1,0 +1,114 @@
+name: TestFlight
+
+# Uploads to TestFlight only. Nothing here submits for App Review.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or commit to ship
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.v.outputs.sha }}
+      build: ${{ steps.v.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - id: v
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "build=$(date -u +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
+
+  # No secrets here: this job runs code from the branch. Signing happens at upload.
+  build:
+    needs: prepare
+    name: build ${{ matrix.flavor }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - flavor: dev
+            suffix: .dev
+            display: Firepower Dev
+            conditions: DEBUG TRICODE_ONLY_BUILD
+          - flavor: beta
+            suffix: ''
+            display: Firepower
+            conditions: TRICODE_ONLY_BUILD
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - name: Archive
+        env:
+          BUILD: ${{ needs.prepare.outputs.build }}
+          SUFFIX: ${{ matrix.suffix }}
+          DISPLAY: ${{ matrix.display }}
+          CONDITIONS: ${{ matrix.conditions }}
+        run: |
+          xcodebuild archive -project Firepower.xcodeproj -scheme Firepower-TricodeOnly \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/app.xcarchive" -quiet \
+            CURRENT_PROJECT_VERSION="$BUILD" \
+            BUNDLE_ID_SUFFIX="$SUFFIX" \
+            INFOPLIST_KEY_CFBundleDisplayName="$DISPLAY" \
+            INFOPLIST_KEY_ITSAppUsesNonExemptEncryption=NO \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS="$CONDITIONS" \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES
+          tar -czf archive.tgz -C "$RUNNER_TEMP" app.xcarchive
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-${{ matrix.flavor }}
+          path: archive.tgz
+          retention-days: 7
+
+  upload-dev:
+    needs: build
+    name: upload Firepower Dev
+    runs-on: macos-26
+    environment: testflight
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: archive-dev
+          path: ${{ runner.temp }}/dl
+      - env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: .github/scripts/upload.sh "$RUNNER_TEMP/dl/archive.tgz" com.blakenelson.Firepower.dev true
+
+  # Approve this one only after trying the Dev build on the phone.
+  upload-beta:
+    needs: upload-dev
+    name: upload Firepower beta
+    runs-on: macos-26
+    environment: testflight
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: archive-beta
+          path: ${{ runner.temp }}/dl
+      - env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: .github/scripts/upload.sh "$RUNNER_TEMP/dl/archive.tgz" com.blakenelson.Firepower false

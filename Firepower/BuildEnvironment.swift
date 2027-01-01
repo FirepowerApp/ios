@@ -11,6 +11,9 @@ enum BuildEnvironment {
     case testFlight
     case appStore
 
+    /// Must match CFBundleURLTypes in Info.plist, which appends the bundle ID suffix.
+    static let urlScheme = Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true ? "firepower.dev" : "firepower"
+
     static var current: BuildEnvironment {
         #if DEBUG
         return .dev

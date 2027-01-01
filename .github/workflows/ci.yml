@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    name: ${{ matrix.name }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: before
+            ref: ${{ github.event.pull_request.base.sha }}
+            action: build
+          - name: after
+            ref: ${{ github.event.pull_request.head.sha }}
+            action: test
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+
+      - name: Pick the newest iPhone simulator
+        run: |
+          udid=$(xcrun simctl list devices available -j | jq -r '
+            .devices | to_entries
+            | map(select((.key | contains(".iOS-")) and (.value | any(.name | startswith("iPhone")))))
+            | sort_by(.key | split(".iOS-")[1] | split("-") | map(tonumber))
+            | last.value | map(select(.name | startswith("iPhone"))) | first.udid')
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+
+      # Same logo setting as the TestFlight builds, so screenshots match what ships.
+      - name: ${{ matrix.action == 'test' && 'Build and test' || 'Build' }}
+        run: |
+          xcodebuild ${{ matrix.action }} -project Firepower.xcodeproj -scheme Firepower \
+            -destination "id=$UDID" -derivedDataPath build -resultBundlePath app.xcresult -quiet \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS='DEBUG TRICODE_ONLY_BUILD'
+
+      - name: Test the shared package
+        if: matrix.action == 'test'
+        working-directory: FirepowerShared
+        run: xcodebuild test -scheme FirepowerShared -destination "id=$UDID" -resultBundlePath ../shared.xcresult -quiet
+
+      - name: Test counts
+        if: matrix.action == 'test'
+        run: |
+          for r in app.xcresult shared.xcresult; do
+            xcrun xcresulttool get test-results summary --path "$r" |
+              jq -e '{result, totalTestCount, passedTests, failedTests} | if .totalTestCount > 0 then . else false end'
+          done
+
+      - name: Screenshot the home screen
+        run: |
+          xcrun simctl bootstatus "$UDID" -b
+          # Drop the cache left by the test run, so before and after load the same data.
+          xcrun simctl uninstall "$UDID" com.blakenelson.Firepower || true
+          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Firepower.app
+          SIMCTL_CHILD_TZ=America/Chicago xcrun simctl launch "$UDID" com.blakenelson.Firepower
+          sleep 30
+          xcrun simctl io "$UDID" screenshot "${{ matrix.name }}.png"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: screenshot-${{ matrix.name }}
+          path: ${{ matrix.name }}.png
+
+  # Separate job so the webhook is never visible to a job that builds branch code.
+  discord:
+    needs: simulator
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: screenshot-*
+          merge-multiple: true
+
+      - name: Post before and after to Discord
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TITLE: ${{ github.event.pull_request.title }}
+          URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          if [ -z "$WEBHOOK" ]; then
+            echo "::warning::DISCORD_WEBHOOK_URL is not set; screenshots are in the run artifacts."
+            exit 0
+          fi
+          payload=$(jq -n --arg c "Before / after: $TITLE"$'\n'"<$URL>" '{content: $c, allowed_mentions: {parse: []}}')
+          curl --fail-with-body -sS "$WEBHOOK" -F "payload_json=$payload" \
+            -F "files[0]=@before.png" -F "files[1]=@after.png" > /dev/null
