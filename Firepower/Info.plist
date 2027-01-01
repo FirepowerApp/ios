@@ -20,7 +20,7 @@
 		<dict>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>firepower</string>
+				<string>firepower$(BUNDLE_ID_SUFFIX)</string>
 			</array>
 		</dict>
 	</array>
